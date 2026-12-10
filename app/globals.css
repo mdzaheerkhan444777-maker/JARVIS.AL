@@ -307,7 +307,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .auth-card-heading p { margin: 0; color: #8999ad; font-size: 11px; line-height: 1.6; }
 .auth-mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 25px 0 22px; padding: 4px; border: 1px solid rgba(150, 184, 220, 0.1); border-radius: 9px; background: rgba(3, 8, 15, 0.4); }
 .auth-mode-switch button { min-height: 34px; border: 1px solid transparent; border-radius: 6px; color: #8190a3; background: transparent; cursor: pointer; font-size: 10px; transition: background 160ms ease, color 160ms ease, border-color 160ms ease; }
-.auth-mode-switch button:hover { color: #d9e5f0; }
+.auth-mode-switch button:hover:not(:disabled) { color: #d9e5f0; }
+.auth-mode-switch button:disabled { cursor: wait; opacity: 0.55; }
 .auth-mode-switch button.active { border-color: rgba(105, 216, 255, 0.14); color: #dff6ff; background: linear-gradient(135deg, rgba(43, 117, 159, 0.3), rgba(29, 62, 91, 0.35)); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.15); }
 .auth-form { display: flex; flex-direction: column; }
 .auth-form > label, .auth-password-heading label { margin: 0 0 8px; color: #b9c6d4; font-size: 10px; font-weight: 500; }
@@ -386,3 +387,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .speak-again { display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; padding: 6px 8px; border: 1px solid rgba(105, 216, 255, 0.17); border-radius: 6px; color: #8bb5c8; background: rgba(56, 150, 199, 0.06); cursor: pointer; font: 8px var(--mono); transition: border-color 150ms ease, color 150ms ease, background 150ms ease; }
 .speak-again svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.4; }
 .speak-again:hover { border-color: rgba(105, 216, 255, 0.42); color: var(--cyan-bright); background: rgba(56, 150, 199, 0.12); }
+.continuous-controls { display: flex; align-items: center; justify-content: center; gap: 12px; margin: -10px 0 16px; color: #8296aa; font: 8px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.continuous-controls > span { display: inline-flex; align-items: center; gap: 7px; }
+.continuous-controls i { width: 6px; height: 6px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 9px rgba(105, 216, 255, 0.7); animation: blink 1.1s infinite; }
+.continuous-controls button { padding: 6px 11px; border: 1px solid rgba(255, 157, 157, 0.26); border-radius: 6px; color: #f1b5b5; background: rgba(134, 48, 57, 0.11); cursor: pointer; font: 9px var(--mono); letter-spacing: 0.04em; transition: background 150ms ease, border-color 150ms ease; }
+.continuous-controls button:hover { border-color: rgba(255, 157, 157, 0.5); background: rgba(134, 48, 57, 0.2); }

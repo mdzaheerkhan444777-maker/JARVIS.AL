@@ -25,6 +25,7 @@ type RecognitionResult = {
 
 type RecognitionEvent = {
   results: ArrayLike<RecognitionResult>;
+  resultIndex: number;
 };
 
 type RecognitionError = {
@@ -141,11 +142,15 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
   const [signingOut, setSigningOut] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [speechOutputSupported, setSpeechOutputSupported] = useState(false);
+  const [isListening, setIsListening] = useState(false);
   const [input, setInput] = useState("");
   const [lastCommand, setLastCommand] = useState("");
   const [reply, setReply] = useState<AssistantReply | null>(null);
   const [error, setError] = useState("");
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const isListeningRef = useRef(false);
+  const restartTimerRef = useRef<number | null>(null);
+  const commandQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     const speechWindow = window as SpeechRecognitionWindow;
@@ -155,7 +160,12 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
     );
 
     return () => {
+      isListeningRef.current = false;
+      if (restartTimerRef.current !== null) {
+        window.clearTimeout(restartTimerRef.current);
+      }
       recognitionRef.current?.abort();
+      recognitionRef.current = null;
       window.speechSynthesis?.cancel();
     };
   }, []);
@@ -209,11 +219,11 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
       }
 
       setReply(completedReply);
-      setStatus("idle");
+      setStatus(isListeningRef.current ? "listening" : "idle");
       speak(completedReply.response);
     } catch (requestError) {
       pendingWindow?.close();
-      setStatus("idle");
+      setStatus(isListeningRef.current ? "listening" : "idle");
       setError(
         requestError instanceof Error
           ? requestError.message
@@ -222,43 +232,84 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
     }
   }, []);
 
-  function toggleListening(): void {
-    if (status === "listening") {
-      recognitionRef.current?.stop();
-      return;
-    }
-    if (status === "thinking") return;
+  function enqueueCommand(rawText: string, pendingWindow: Window | null = null): void {
+    const queuedCommand = commandQueueRef.current.then(() => sendCommand(rawText, pendingWindow));
+    commandQueueRef.current = queuedCommand.catch(() => undefined);
+  }
+
+  function startRecognition(): void {
+    if (!isListeningRef.current || recognitionRef.current) return;
 
     const speechWindow = window as SpeechRecognitionWindow;
     const SpeechRecognitionApi = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
     if (!SpeechRecognitionApi) {
+      isListeningRef.current = false;
+      setIsListening(false);
+      setStatus((current) => (current === "thinking" ? current : "idle"));
       setError("Speech recognition isn't supported in this browser. Type a command below instead.");
       return;
     }
 
-    setError("");
-    setReply(null);
     const recognition = new SpeechRecognitionApi();
+    const handledFinalResults = new Set<number>();
     recognition.lang = navigator.language || "en-US";
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
-    recognition.onstart = () => setStatus("listening");
+    recognition.onstart = () => {
+      if (!isListeningRef.current) {
+        try {
+          recognition.stop();
+        } catch {
+          recognition.abort();
+        }
+        return;
+      }
+      setIsListening(true);
+      setStatus((current) => (current === "thinking" ? current : "listening"));
+    };
     recognition.onresult = (event) => {
-      const transcript = Array.from(event.results)
-        .filter((result) => result.isFinal)
-        .map((result) => result[0].transcript.trim())
-        .filter(Boolean)
-        .join(" ");
-      if (transcript) void sendCommand(transcript, reserveAppWindow(transcript));
+      const firstChanged = Math.max(0, Math.min(event.resultIndex ?? 0, event.results.length));
+      const finalTranscripts: string[] = [];
+      for (let index = firstChanged; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        if (!result?.isFinal || handledFinalResults.has(index)) continue;
+        handledFinalResults.add(index);
+        const transcript = result[0].transcript.trim();
+        if (transcript) finalTranscripts.push(transcript);
+      }
+
+      const transcript = finalTranscripts.join(" ").trim();
+      if (transcript) enqueueCommand(transcript);
     };
     recognition.onerror = (event) => {
-      setStatus("idle");
+      // Browsers commonly end a continuous session after silence. Let onend
+      // restart it for no-speech; permission/device failures stop the session.
+      if (event.error === "aborted" || event.error === "no-speech") return;
+
+      isListeningRef.current = false;
+      setIsListening(false);
+      if (restartTimerRef.current !== null) {
+        window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = null;
+      }
+      setStatus((current) => (current === "thinking" ? current : "idle"));
       setError(friendlyError(event.error));
     };
     recognition.onend = () => {
-      recognitionRef.current = null;
-      setStatus((current) => (current === "listening" ? "idle" : current));
+      if (recognitionRef.current === recognition) recognitionRef.current = null;
+      if (!isListeningRef.current) {
+        setIsListening(false);
+        setStatus((current) => (current === "thinking" ? current : "idle"));
+        return;
+      }
+
+      setStatus((current) => (current === "thinking" ? current : "listening"));
+      if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = window.setTimeout(() => {
+        restartTimerRef.current = null;
+        startRecognition();
+      }, 250);
     };
     recognitionRef.current = recognition;
 
@@ -266,14 +317,51 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
       recognition.start();
     } catch {
       recognitionRef.current = null;
-      setStatus("idle");
+      isListeningRef.current = false;
+      setIsListening(false);
+      setStatus((current) => (current === "thinking" ? current : "idle"));
       setError("The microphone could not start. Check browser permissions and try again.");
     }
   }
 
+  function stopListening(): void {
+    isListeningRef.current = false;
+    setIsListening(false);
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    if (recognition) {
+      try {
+        recognition.stop();
+      } catch {
+        recognition.abort();
+      }
+    }
+    setStatus((current) => (current === "thinking" ? current : "idle"));
+  }
+
+  function toggleListening(): void {
+    if (isListeningRef.current) {
+      stopListening();
+      return;
+    }
+    if (status === "thinking") return;
+
+    setError("");
+    setReply(null);
+    isListeningRef.current = true;
+    setIsListening(true);
+    setStatus("listening");
+    startRecognition();
+  }
+
   function submitText(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    void sendCommand(input, reserveAppWindow(input));
+    enqueueCommand(input, reserveAppWindow(input));
   }
 
   async function signOut(): Promise<void> {
@@ -290,8 +378,10 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
     }
   }
 
-  const statusLabel =
-    status === "listening" ? "Listening" : status === "thinking" ? "Processing" : "Ready";
+  const statusLabel = isListening
+    ? status === "thinking" ? "Listening · processing" : "Listening"
+    : status === "thinking" ? "Processing" : "Ready";
+  const statusTone = isListening ? "listening" : status;
 
   return (
     <main className="app-shell">
@@ -337,27 +427,27 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
               <span className="section-index">01 / INPUT</span>
               <h2 id="command-title">Command center</h2>
             </div>
-            <div className={`status-pill status-${status}`} aria-live="polite">
+            <div className={`status-pill status-${statusTone}`} aria-live="polite">
               <span className="status-dot" />
               {statusLabel}
             </div>
           </div>
 
-          <div className={`mic-stage ${status === "listening" ? "is-listening" : ""}`}>
+          <div className={`mic-stage ${isListening ? "is-listening" : ""}`}>
             <span className="orbit orbit-one" aria-hidden="true" />
             <span className="orbit orbit-two" aria-hidden="true" />
             <button
               className="mic-button"
               type="button"
               onClick={toggleListening}
-              disabled={status === "thinking"}
-              aria-label={status === "listening" ? "Stop listening" : "Start voice command"}
-              aria-pressed={status === "listening"}
+              disabled={status === "thinking" && !isListening}
+              aria-label={isListening ? "Stop continuous listening" : "Start continuous listening"}
+              aria-pressed={isListening}
             >
-              {status === "thinking" ? (
-                <span className="thinking-spinner" aria-hidden="true" />
-              ) : status === "listening" ? (
+              {isListening ? (
                 <span className="stop-icon" aria-hidden="true" />
+              ) : status === "thinking" ? (
+                <span className="thinking-spinner" aria-hidden="true" />
               ) : (
                 <svg viewBox="0 0 24 24" aria-hidden="true" className="mic-icon">
                   <path d="M12 14.5a3.5 3.5 0 0 0 3.5-3.5V5a3.5 3.5 0 0 0-7 0v6a3.5 3.5 0 0 0 3.5 3.5Z" />
@@ -368,14 +458,23 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
           </div>
 
           <p className="mic-hint">
-            {status === "listening"
-              ? "I'm listening — speak your command"
+            {isListening
+              ? status === "thinking"
+                ? "Your command is processing; I'm still listening"
+                : "Listening continuously — speak naturally"
               : status === "thinking"
                 ? "Working on that now…"
                 : speechSupported
-                  ? "Tap the microphone and speak"
+                  ? "Tap the microphone to start continuous listening"
                   : "Voice capture unavailable here — type a command below"}
           </p>
+
+          {isListening && (
+            <div className="continuous-controls">
+              <span><i aria-hidden="true" /> Continuous listening is on</span>
+              <button type="button" onClick={stopListening}>Stop</button>
+            </div>
+          )}
 
           <form className="text-command-form" onSubmit={submitText}>
             <label className="sr-only" htmlFor="command-input">
@@ -404,7 +503,7 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
                 type="button"
                 className="quick-command"
                 disabled={status === "thinking"}
-                onClick={() => void sendCommand(command, reserveAppWindow(command))}
+                onClick={() => enqueueCommand(command, reserveAppWindow(command))}
               >
                 {command}
               </button>

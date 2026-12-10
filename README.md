@@ -7,7 +7,7 @@ A voice-first personal assistant with a polished sign-in experience, secure Supa
 1. Install dependencies with `npm install`.
 2. Copy `.env.example` to `.env.local` and set `NEXT_PUBLIC_SUPABASE_URL` plus `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from your Supabase project. Older projects can use `NEXT_PUBLIC_SUPABASE_ANON_KEY` instead. These are public client keys; **never put a service-role or secret key in a `NEXT_PUBLIC_` variable**.
 3. In Supabase → Authentication → URL Configuration, set the local Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/callback` to the allowed redirect URLs. Ensure email sign-up is enabled. If email confirmation is enabled, users will need to confirm before signing in.
-4. Start the app with `npm run dev`, open `http://localhost:3000`, and create an account or sign in. Microphone input requires a supported browser and permission; typed commands are also available.
+4. Start the app with `npm run dev`, open `http://localhost:3000`, and create an account or sign in. Microphone input requires a supported browser and permission. Voice recognition stays active until you tap the microphone again or select **Stop**; typed commands are also available.
 
 ## Authentication and data security
 

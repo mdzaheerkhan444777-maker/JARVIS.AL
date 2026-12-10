@@ -73,7 +73,11 @@ export default function AuthLanding({ configured, callbackError }: AuthLandingPr
   }
 
   function changeMode(nextMode: AuthMode) {
+    if (busy || nextMode === mode) return;
     setMode(nextMode);
+    setEmail("");
+    setPassword("");
+    setShowPassword(false);
     setError("");
     setNotice("");
   }
@@ -154,6 +158,7 @@ export default function AuthLanding({ configured, callbackError }: AuthLandingPr
             <button
               type="button"
               className={mode === "signin" ? "active" : ""}
+              disabled={busy}
               aria-pressed={mode === "signin"}
               onClick={() => changeMode("signin")}
             >
@@ -162,6 +167,7 @@ export default function AuthLanding({ configured, callbackError }: AuthLandingPr
             <button
               type="button"
               className={mode === "signup" ? "active" : ""}
+              disabled={busy}
               aria-pressed={mode === "signup"}
               onClick={() => changeMode("signup")}
             >
@@ -169,7 +175,7 @@ export default function AuthLanding({ configured, callbackError }: AuthLandingPr
             </button>
           </div>
 
-          <form className="auth-form" onSubmit={submitCredentials}>
+          <form key={mode} className="auth-form" onSubmit={submitCredentials}>
             <label htmlFor="auth-email">Email address</label>
             <div className="auth-input-wrap">
               <svg viewBox="0 0 20 20" aria-hidden="true">
