@@ -1,4 +1,6 @@
-export type AssistantIntent = "check_time" | "open_app" | "help" | "unknown";
+import { classifyIntent, type ClassifiedIntent } from "@/lib/intent-classifier";
+
+export type AssistantIntent = ClassifiedIntent["intent"];
 
 export type AssistantAction = {
   type: "open_url";
@@ -8,6 +10,7 @@ export type AssistantAction = {
 
 export type CommandInterpretation = {
   intent: AssistantIntent;
+  confidence: number;
   response: string;
   action: AssistantAction | null;
 };
@@ -63,18 +66,16 @@ const WEB_APPS: WebApp[] = [
   },
 ];
 
-const TIME_REQUEST =
-  /\b(?:what(?:'s| is)?\s+the\s+time|what\s+time\s+is\s+it|tell\s+me\s+(?:the\s+)?time|check\s+(?:the\s+)?time|current\s+time|time\s+now|give\s+me\s+(?:the\s+)?time)\b/i;
-const OPEN_REQUEST =
-  /\b(?:open|launch|start)\s+(?:up\s+)?(?:the\s+)?(.+?)(?:\s+(?:app|for me|please))?[.!?]*$/i;
+const APP_REQUEST =
+  /\b(?:open|launch|start|go to|navigate to|take me to)\s+(?:up\s+)?(?:(?:the|my)\s+)?(.+?)(?:\s+(?:app|application|for me|please|in a new tab))?[.!?]*$/i;
 
 function normalizeAppName(value: string): string {
   return value
     .toLocaleLowerCase("en-US")
     .replace(/[.!?]+$/g, "")
     .replace(/\s+(?:in\s+(?:a\s+)?new\s+tab|for me|please)$/i, "")
-    .replace(/\s+app$/i, "")
-    .replace(/^(?:the|my)\s+/i, "")
+    .replace(/\s+(?:app|application)$/i, "")
+    .replace(/^(?:the|my|an|a)\s+/i, "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -112,40 +113,41 @@ export function interpretCommand(
   command: string,
   options: { locale?: string; timeZone?: string; now?: Date } = {},
 ): CommandInterpretation {
-  const text = command.trim();
+  const classification = classifyIntent(command);
+  const { intent, confidence } = classification;
 
-  if (
-    TIME_REQUEST.test(text) ||
-    /^(?:time|clock)[.!?]*$/i.test(text)
-  ) {
+  if (intent === "check_time") {
     const locale = options.locale ?? "en-US";
     const timeZone = options.timeZone ?? "UTC";
     const time = formatTime(locale, timeZone, options.now ?? new Date());
 
     return {
-      intent: "check_time",
+      intent,
+      confidence,
       response: `It is ${time}.`,
       action: null,
     };
   }
 
-  const openMatch = text.match(OPEN_REQUEST);
-  if (openMatch?.[1]) {
-    const requestedApp = normalizeAppName(openMatch[1]);
+  if (intent === "open_app") {
+    const match = command.match(APP_REQUEST);
+    const requestedApp = match?.[1] ? normalizeAppName(match[1]) : "";
     const app = WEB_APPS.find((candidate) =>
       candidate.aliases.some((alias) => normalizeAppName(alias) === requestedApp),
     );
 
     if (app) {
       return {
-        intent: "open_app",
+        intent,
+        confidence,
         response: `${app.name} is ready. Use the button below to open it in a new tab.`,
         action: { type: "open_url", app: app.name, url: app.url },
       };
     }
 
     return {
-      intent: "open_app",
+      intent,
+      confidence,
       response:
         `I can't launch ${requestedApp || "that app"} on your device from a browser. ` +
         "I can open YouTube, Gmail, Calendar, Maps, Spotify, Notion, GitHub, or Calculator.",
@@ -153,9 +155,10 @@ export function interpretCommand(
     };
   }
 
-  if (/\b(?:help|what can you do|available commands)\b/i.test(text)) {
+  if (intent === "help") {
     return {
-      intent: "help",
+      intent,
+      confidence,
       response:
         "I can tell you the current time or open an approved web app: YouTube, Gmail, Calendar, Maps, Spotify, Notion, GitHub, or Calculator.",
       action: null,
@@ -164,6 +167,7 @@ export function interpretCommand(
 
   return {
     intent: "unknown",
+    confidence,
     response:
       "I didn't recognize that command. Try asking for the time or asking me to open an approved web app.",
     action: null,

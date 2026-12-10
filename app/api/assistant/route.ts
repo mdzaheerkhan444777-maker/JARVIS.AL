@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { interpretCommand } from "@/lib/assistant";
 
 export const runtime = "nodejs";
+export const maxDuration = 10;
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, {
@@ -78,6 +79,7 @@ export async function POST(request: Request): Promise<Response> {
 
     return json({
       intent: interpretation.intent,
+      confidence: interpretation.confidence,
       response: interpretation.response,
       action: interpretation.action,
       timestamp: data.created_at,

@@ -10,6 +10,7 @@ type AssistantAction = {
 
 type AssistantReply = {
   intent: "check_time" | "open_app" | "help" | "unknown";
+  confidence: number;
   response: string;
   action: AssistantAction | null;
   timestamp: string;
