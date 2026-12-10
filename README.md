@@ -1,24 +1,35 @@
 # J.A.R.V.I.S.
 
-A voice-first assistant interface with a locally trained Natural Naive Bayes intent classifier and a Supabase-backed command log.
+A voice-first personal assistant with a polished sign-in experience, secure Supabase Auth sessions, a locally trained Natural Naive Bayes intent classifier, and a per-user Supabase command log.
 
-## Run locally
+## Local development
 
-1. Install dependencies: `npm install`
-2. Copy `.env.example` to `.env.local` and set `SUPABASE_URL` plus `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`). These are server-only values; never add a `NEXT_PUBLIC_` prefix to the key.
-3. Start the app: `npm run dev`
-4. Open it in a browser that supports the Web Speech API and grant microphone permission. Typed commands are also supported.
+1. Install dependencies with `npm install`.
+2. Copy `.env.example` to `.env.local` and set `NEXT_PUBLIC_SUPABASE_URL` plus `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from your Supabase project. Older projects can use `NEXT_PUBLIC_SUPABASE_ANON_KEY` instead. These are public client keys; **never put a service-role or secret key in a `NEXT_PUBLIC_` variable**.
+3. In Supabase → Authentication → URL Configuration, set the local Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/callback` to the allowed redirect URLs. Ensure email sign-up is enabled. If email confirmation is enabled, users will need to confirm before signing in.
+4. Start the app with `npm run dev`, open `http://localhost:3000`, and create an account or sign in. Microphone input requires a supported browser and permission; typed commands are also available.
 
-## Vercel
+## Authentication and data security
 
-`vercel.json` selects the Next.js framework. The API runs on the Node.js 22 runtime with a 10-second maximum duration. Connect this repository as a Next.js Vercel project, set the server-only Supabase variables in Project Settings → Environment Variables for the required targets, and redeploy. If an existing Vercel project points at another repository or framework, use a matching project for this repository rather than overwriting that app. The local NLP model requires no third-party API key.
+- `/` is the public landing and sign-in/sign-up page. Authenticated users are redirected to `/assistant`.
+- `/assistant` verifies the current user on the server. The Supabase SSR proxy refreshes the cookie-backed access token, and the assistant API independently verifies the user with Supabase Auth before processing a command.
+- `POST /api/assistant` accepts `{ "text": "What time is it?", "timeZone": "Asia/Kolkata", "locale": "en-IN" }`. It returns the intent, model confidence, response, optional approved action, and log timestamp. Commands are limited to 500 characters.
+- Command inserts use the authenticated user's session and the `jarvis_commands` table's row-level security policy. A service-role key is not needed by this application and is never sent to the browser.
+- Apply `supabase/migrations/20261210135909_create_jarvis_commands.sql` to a new Supabase project before using the assistant. The migration enables RLS and limits command inserts and reads to the owning user.
+- The classifier supports time, approved web-app launches, help, and a safe fallback. It does not run arbitrary shell commands or URLs. Browser security prevents websites from launching local desktop apps.
 
-## Communication bridge
+## Tests and checks
 
-- The browser uses Web Speech API recognition where available, sends the transcript to `POST /api/assistant`, and speaks the JSON `response` with speech synthesis.
-- The API accepts `{ "text": "What time is it?", "timeZone": "Asia/Kolkata", "locale": "en-IN" }`. It returns an `intent`, normalized model `confidence`, spoken `response`, optional `action`, and the database `timestamp`.
-- The back end trains Natural's Naive Bayes classifier on example phrases for time, app-launch, help, and out-of-scope intents. A confidence threshold sends uncertain input to a fallback response.
-- App launches are restricted to YouTube, Gmail, Calendar, Maps, Spotify, Notion, GitHub, or Calculator. The classifier never executes arbitrary commands or URLs. Browser security prevents a website from launching local desktop applications; approved web apps are returned as links to open in a new tab.
-- Accepted requests are logged to `public.jarvis_commands`; the database supplies `created_at`. The API uses a server-only Supabase key and never sends it to the browser.
+```sh
+npm test
+npm run typecheck
+npm run build
+```
 
-The endpoint currently has no user sign-in or distributed rate limit. Add authentication and production rate limiting before exposing it to untrusted public traffic. The service key bypasses row-level security, so keep it in server-only environment variables.
+## Vercel deployment
+
+`vercel.json` declares the Next.js framework. Import this repository into a **Next.js** Vercel project, then set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (or the legacy anon-key variable) for Production and any Preview/Development targets that need them. No privileged Supabase key is required for the app.
+
+In Supabase → Authentication → URL Configuration, set the Site URL to the production app origin and add the production callback URL, `https://YOUR_DEPLOYMENT_HOST/auth/callback`, to the allowed redirect URLs. Add the exact preview callback URLs too if email confirmation is used on preview deployments. Without the redirect allow-list entry, Supabase will reject signup confirmation redirects.
+
+The API uses the Node.js 22 runtime and a 10-second maximum duration. Vercel builds the app with `npm run build`. If an existing Vercel project points at another repository or framework, use a matching Next.js project rather than overwriting that application. Authenticated endpoints should also receive appropriate rate limiting before a large public launch.

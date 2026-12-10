@@ -1,5 +1,5 @@
-import { createClient } from "@supabase/supabase-js";
 import { interpretCommand } from "@/lib/assistant";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 10;
@@ -12,6 +12,30 @@ function json(body: unknown, status = 200): Response {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  let supabase;
+  try {
+    supabase = await createSupabaseServerClient();
+  } catch (error) {
+    console.error(
+      "[assistant] Could not initialize Supabase:",
+      error instanceof Error ? error.message : "Unknown error",
+    );
+    return json({ error: "Authentication is temporarily unavailable." }, 503);
+  }
+
+  if (!supabase) {
+    return json({ error: "Authentication is not configured for this deployment." }, 503);
+  }
+
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data.user) {
+      return json({ error: "Sign in to use the assistant." }, 401);
+    }
+  } catch {
+    return json({ error: "Sign in to use the assistant." }, 401);
+  }
+
   if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
     return json({ error: "Send this request as application/json." }, 415);
   }
@@ -37,36 +61,14 @@ export async function POST(request: Request): Promise<Response> {
     return json({ error: "Commands must be 500 characters or fewer." }, 413);
   }
 
-  const supabaseUrl = process.env.SUPABASE_URL?.trim();
-  const supabaseServerKey = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SECRET_KEY
-  )?.trim();
-
-  if (!supabaseUrl || !supabaseServerKey) {
-    return json(
-      {
-        error:
-          "The assistant API is not configured. Add SUPABASE_URL and a server-only Supabase service key.",
-      },
-      503,
-    );
-  }
-
   const interpretation = interpretCommand(command, {
     locale: typeof body.locale === "string" ? body.locale : "en-US",
     timeZone: typeof body.timeZone === "string" ? body.timeZone : "UTC",
   });
 
   try {
-    const supabase = createClient(supabaseUrl, supabaseServerKey, {
-      auth: {
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-        persistSession: false,
-      },
-    });
-
-    const { data, error } = await supabase
+    // Use the user's cookie-backed session so RLS, not a service-role key, owns the log insert.
+    const { data: logEntry, error } = await supabase
       .from("jarvis_commands")
       .insert({ command, response: interpretation.response })
       .select("created_at")
@@ -82,7 +84,7 @@ export async function POST(request: Request): Promise<Response> {
       confidence: interpretation.confidence,
       response: interpretation.response,
       action: interpretation.action,
-      timestamp: data.created_at,
+      timestamp: logEntry.created_at,
     });
   } catch (error) {
     console.error(
