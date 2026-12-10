@@ -1,4 +1,4 @@
-import { classifyIntent, type ClassifiedIntent } from "@/lib/intent-classifier";
+import { classifyIntent, type ClassifiedIntent } from "./intent-classifier.ts";
 
 export type AssistantIntent = ClassifiedIntent["intent"];
 
@@ -67,7 +67,7 @@ const WEB_APPS: WebApp[] = [
 ];
 
 const APP_REQUEST =
-  /\b(?:open|launch|start|go to|navigate to|take me to)\s+(?:up\s+)?(?:(?:the|my)\s+)?(.+?)(?:\s+(?:app|application|for me|please|in a new tab))?[.!?]*$/i;
+  /^\s*(?:(?:please|can you|could you|would you)\s+)*(?:open|launch|start|go to|navigate to|take me to)\s+(?:up\s+)?(?:(?:the|my)\s+)?(.+?)(?:\s+(?:app|application|for me|please|in a new tab|right now|now))?[.!?]*$/i;
 
 function normalizeAppName(value: string): string {
   return value
@@ -80,7 +80,10 @@ function normalizeAppName(value: string): string {
     .trim();
 }
 
-function formatTime(locale: string, timeZone: string, now: Date): string {
+export function getCurrentTime(
+  options: { locale?: string; timeZone?: string; now?: Date } = {},
+): string {
+  const { locale = "en-US", timeZone = "UTC", now = new Date() } = options;
   let safeLocale = "en-US";
   let safeTimeZone = "UTC";
 
@@ -101,12 +104,13 @@ function formatTime(locale: string, timeZone: string, now: Date): string {
     // Fall back to UTC for invalid browser-provided values.
   }
 
+  const safeDate = Number.isNaN(now.getTime()) ? new Date() : now;
   return new Intl.DateTimeFormat(safeLocale, {
     hour: "numeric",
     minute: "2-digit",
     timeZone: safeTimeZone,
     timeZoneName: "short",
-  }).format(now);
+  }).format(safeDate);
 }
 
 export function interpretCommand(
@@ -117,9 +121,7 @@ export function interpretCommand(
   const { intent, confidence } = classification;
 
   if (intent === "check_time") {
-    const locale = options.locale ?? "en-US";
-    const timeZone = options.timeZone ?? "UTC";
-    const time = formatTime(locale, timeZone, options.now ?? new Date());
+    const time = getCurrentTime(options);
 
     return {
       intent,
@@ -140,7 +142,7 @@ export function interpretCommand(
       return {
         intent,
         confidence,
-        response: `${app.name} is ready. Use the button below to open it in a new tab.`,
+        response: `Opening ${app.name} in a new tab.`,
         action: { type: "open_url", app: app.name, url: app.url },
       };
     }

@@ -16,7 +16,7 @@ A voice-first personal assistant with a polished sign-in experience, secure Supa
 - `POST /api/assistant` accepts `{ "text": "What time is it?", "timeZone": "Asia/Kolkata", "locale": "en-IN" }`. It returns the intent, model confidence, response, optional approved action, and log timestamp. Commands are limited to 500 characters.
 - Command inserts use the authenticated user's session and the `jarvis_commands` table's row-level security policy. A service-role key is not needed by this application and is never sent to the browser.
 - Apply `supabase/migrations/20261210135909_create_jarvis_commands.sql` to a new Supabase project before using the assistant. The migration enables RLS and limits command inserts and reads to the owning user.
-- The classifier supports time, approved web-app launches, help, and a safe fallback. It does not run arbitrary shell commands or URLs. Browser security prevents websites from launching local desktop apps.
+- The classifier supports time, approved web-app launches, help, and a safe fallback. The API formats time with `Intl.DateTimeFormat` using the request's locale and time zone. Approved apps open at fixed HTTPS destinations in a new tab; a launch link remains available if the browser blocks a popup. Responses are spoken with the browser's `window.speechSynthesis`. It does not run arbitrary shell commands or URLs, and browser security prevents websites from launching native desktop apps.
 
 ## Tests and checks
 

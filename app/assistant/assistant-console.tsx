@@ -53,16 +53,68 @@ type SpeechRecognitionWindow = Window & {
 type RequestStatus = "idle" | "listening" | "thinking";
 
 const QUICK_COMMANDS = ["What time is it?", "Open Calendar"];
+const APP_LAUNCH_REQUEST = /^\s*(?:(?:please|can you|could you|would you)\s+)*(?:open|launch|start|go to|navigate to|take me to)\b/i;
+const KNOWN_WEB_APP = /\b(?:you\s*tube|gmail|google\s+mail|calendar|maps|spotify|notion|git\s*hub|github|calculator|calc)\b/i;
+const SAFE_APP_HOSTS = new Set([
+  "www.youtube.com",
+  "mail.google.com",
+  "calendar.google.com",
+  "maps.google.com",
+  "open.spotify.com",
+  "www.notion.so",
+  "github.com",
+  "www.google.com",
+]);
 
-function speak(text: string): void {
-  if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
-    return;
+function reserveAppWindow(command: string): Window | null {
+  if (!APP_LAUNCH_REQUEST.test(command) || !KNOWN_WEB_APP.test(command)) return null;
+  try {
+    return window.open("about:blank", "_blank");
+  } catch {
+    return null;
+  }
+}
+
+function launchApp(action: AssistantAction, pendingWindow: Window | null): boolean {
+  let target: URL;
+  try {
+    target = new URL(action.url);
+  } catch {
+    pendingWindow?.close();
+    return false;
   }
 
-  window.speechSynthesis.cancel();
+  if (target.protocol !== "https:" || !SAFE_APP_HOSTS.has(target.hostname)) {
+    pendingWindow?.close();
+    return false;
+  }
+
+  const destination = pendingWindow && !pendingWindow.closed
+    ? pendingWindow
+    : window.open("about:blank", "_blank");
+  if (!destination) return false;
+
+  try {
+    destination.opener = null;
+    destination.location.replace(target.href);
+    return true;
+  } catch {
+    destination.close();
+    return false;
+  }
+}
+
+function speak(text: string): boolean {
+  if (!("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+    return false;
+  }
+
+  const synthesis = window.speechSynthesis;
+  synthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = navigator.language || "en-US";
-  window.speechSynthesis.speak(utterance);
+  synthesis.speak(utterance);
+  return true;
 }
 
 function friendlyError(code: string): string {
@@ -88,6 +140,7 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
   const [status, setStatus] = useState<RequestStatus>("idle");
   const [signingOut, setSigningOut] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
+  const [speechOutputSupported, setSpeechOutputSupported] = useState(false);
   const [input, setInput] = useState("");
   const [lastCommand, setLastCommand] = useState("");
   const [reply, setReply] = useState<AssistantReply | null>(null);
@@ -97,6 +150,9 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
   useEffect(() => {
     const speechWindow = window as SpeechRecognitionWindow;
     setSpeechSupported(Boolean(speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition));
+    setSpeechOutputSupported(
+      "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined",
+    );
 
     return () => {
       recognitionRef.current?.abort();
@@ -104,9 +160,10 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
     };
   }, []);
 
-  const sendCommand = useCallback(async (rawText: string) => {
+  const sendCommand = useCallback(async (rawText: string, pendingWindow: Window | null = null) => {
     const text = rawText.trim();
     if (!text) {
+      pendingWindow?.close();
       setError("Enter a command first.");
       return;
     }
@@ -137,11 +194,25 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
         throw new Error("The assistant returned an incomplete response. Please try again.");
       }
 
-      const completedReply = payload as AssistantReply;
+      let completedReply = payload as AssistantReply;
+      if (completedReply.action) {
+        const launched = launchApp(completedReply.action, pendingWindow);
+        if (!launched) {
+          completedReply = {
+            ...completedReply,
+            response:
+              `Your browser blocked the new tab. Use the Launch ${completedReply.action.app} button below.`,
+          };
+        }
+      } else {
+        pendingWindow?.close();
+      }
+
       setReply(completedReply);
       setStatus("idle");
       speak(completedReply.response);
     } catch (requestError) {
+      pendingWindow?.close();
       setStatus("idle");
       setError(
         requestError instanceof Error
@@ -179,7 +250,7 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
         .map((result) => result[0].transcript.trim())
         .filter(Boolean)
         .join(" ");
-      if (transcript) void sendCommand(transcript);
+      if (transcript) void sendCommand(transcript, reserveAppWindow(transcript));
     };
     recognition.onerror = (event) => {
       setStatus("idle");
@@ -202,7 +273,7 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
 
   function submitText(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    void sendCommand(input);
+    void sendCommand(input, reserveAppWindow(input));
   }
 
   async function signOut(): Promise<void> {
@@ -333,7 +404,7 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
                 type="button"
                 className="quick-command"
                 disabled={status === "thinking"}
-                onClick={() => void sendCommand(command)}
+                onClick={() => void sendCommand(command, reserveAppWindow(command))}
               >
                 {command}
               </button>
@@ -378,6 +449,20 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
                   <div className="conversation-block assistant-block">
                     <span className="speaker-label">JARVIS</span>
                     <p>{reply.response}</p>
+                    {speechOutputSupported && (
+                      <button
+                        className="speak-again"
+                        type="button"
+                        onClick={() => speak(reply.response)}
+                        aria-label="Hear the assistant response again"
+                      >
+                        <svg viewBox="0 0 20 20" aria-hidden="true">
+                          <path d="M3 8v4h3l4 3V5L6 8H3Z" />
+                          <path d="M13 7a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10" />
+                        </svg>
+                        Hear again
+                      </button>
+                    )}
                     {reply.action && (
                       <a
                         className="launch-link"
@@ -430,7 +515,7 @@ export default function AssistantConsole({ userEmail }: AssistantConsoleProps) {
               </li>
             </ul>
             <p className="capability-note">
-              Browser security prevents websites from launching local desktop apps. Web app links open in a new tab.
+              Approved web apps open in a new tab. Browser security does not allow websites to launch native desktop apps.
             </p>
           </section>
         </aside>

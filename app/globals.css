@@ -382,3 +382,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
   .auth-footer { flex-direction: column; gap: 7px; }
   .console-user-email { display: none; }
 }
+
+.speak-again { display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; padding: 6px 8px; border: 1px solid rgba(105, 216, 255, 0.17); border-radius: 6px; color: #8bb5c8; background: rgba(56, 150, 199, 0.06); cursor: pointer; font: 8px var(--mono); transition: border-color 150ms ease, color 150ms ease, background 150ms ease; }
+.speak-again svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.4; }
+.speak-again:hover { border-color: rgba(105, 216, 255, 0.42); color: var(--cyan-bright); background: rgba(56, 150, 199, 0.12); }
